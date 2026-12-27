@@ -1,0 +1,53 @@
+[workspace]
+members = ["crates/vout-lightning", "crates/vout-rgb", "crates/vout-domain", "crates/vout-runes"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88.0"
+license = "MIT"
+authors = ["VOUT contributors"]
+publish = false
+repository = "https://github.com/VOUT-Labs/vout-lightning"
+
+[workspace.dependencies]
+lightning = { git = "https://github.com/VOUT-Labs/rust-lightning", rev = "9d470a3ba135336aafb2309e455003dfcc6e4255", default-features = false, features = ["std"] }
+lightning-persister = { git = "https://github.com/VOUT-Labs/rust-lightning", rev = "9d470a3ba135336aafb2309e455003dfcc6e4255" }
+chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
+lightning-net-tokio = { git = "https://github.com/VOUT-Labs/rust-lightning", rev = "9d470a3ba135336aafb2309e455003dfcc6e4255" }
+lightning-background-processor = { git = "https://github.com/VOUT-Labs/rust-lightning", rev = "9d470a3ba135336aafb2309e455003dfcc6e4255", features = ["std"] }
+lightning-rapid-gossip-sync = { git = "https://github.com/VOUT-Labs/rust-lightning", rev = "9d470a3ba135336aafb2309e455003dfcc6e4255" }
+lightning-transaction-sync = { git = "https://github.com/VOUT-Labs/rust-lightning", rev = "9d470a3ba135336aafb2309e455003dfcc6e4255", default-features = false, features = ["esplora-async-https", "time"] }
+bitcoin = { version = "=0.32.102", default-features = false, features = ["std"] }
+vout-runes = { path = "crates/vout-runes" }
+reqwest = { version = "=0.12.28", default-features = false, features = ["blocking", "http2", "json", "multipart", "rustls-tls"] }
+serde_json = { version = "=1.0.151" }
+tokio = { version = "=1.53.1", default-features = false, features = ["rt", "time"] }
+vout-rgb = { path = "crates/vout-rgb" }
+vout-domain = { path = "crates/vout-domain" }
+tempfile = { version = "=3.27.0" }
+getrandom = { version = "=0.4.3" }
+base64 = { version = "=0.22.1" }
+commit_verify = { version = "=0.12.1", default-features = false }
+rgb-runtime = { version = "=0.12.0-rc.3", default-features = false }
+rgb-std = { version = "=0.12.0-rc.3", default-features = false, features = ["binfile"] }
+bp-std = { version = "=0.12.0-rc.3", default-features = false }
+bip39 = { version = "=2.2.2", features = ["zeroize"] }
+chrono = { version = "=0.4.45", default-features = false, features = ["std"] }
+serde = { version = "=1.0.228", features = ["derive"] }
+sha2 = { version = "=0.11.0", default-features = false }
+strict_encoding = { version = "=2.9.1" }
+strict_types = { version = "=2.9.1", default-features = false }
+zeroize = { version = "=1.9.0" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[profile.release]
+overflow-checks = true
+strip = true
+
+[patch.crates-io]
+rgb-std = { git = "https://github.com/VOUT-Labs/rgb-std", rev = "68a4b59dd96a3def1dec2977b94c1653678568f2" }
+

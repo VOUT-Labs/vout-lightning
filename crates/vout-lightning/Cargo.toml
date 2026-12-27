@@ -1,0 +1,39 @@
+[package]
+name = "vout-lightning"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+publish = false
+repository = { workspace = true }
+
+[dependencies]
+lightning = { workspace = true }
+lightning-persister = { workspace = true }
+chacha20poly1305 = { workspace = true }
+lightning-net-tokio = { workspace = true }
+lightning-background-processor = { workspace = true }
+lightning-rapid-gossip-sync = { workspace = true }
+esplora-client = { version = "=0.12.3", default-features = false, features = ["async-https-rustls", "tokio"] }
+lightning-transaction-sync = { workspace = true }
+bitcoin = { workspace = true }
+vout-runes = { workspace = true, optional = true }
+reqwest = { workspace = true }
+futures-util = { version = "=0.3.32", default-features = false, features = ["sink", "std"] }
+tokio-tungstenite = { version = "=0.28.0", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["net", "sync", "macros", "rt-multi-thread"] }
+vout-rgb = { workspace = true, optional = true }
+vout-domain = { workspace = true, optional = true }
+
+[features]
+default = ["runes"]
+runes = ["dep:vout-runes"]
+real-rgb = ["dep:vout-rgb", "dep:vout-domain", "vout-rgb/real-rgb"]
+relay-server = []
+_test_utils = ["lightning/_test_utils"]
+unsafe_revoked_tx_signing = ["lightning/unsafe_revoked_tx_signing"]
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+

@@ -1,0 +1,47 @@
+[package]
+name = "vout-rgb"
+version = { workspace = true }
+edition = { workspace = true }
+rust-version = { workspace = true }
+license = { workspace = true }
+publish = { workspace = true }
+repository = { workspace = true }
+
+[features]
+default = []
+deterministic-test-resolver = ["real-rgb"]
+deterministic-test-transport = ["real-rgb"]
+testnet-alpha-send = ["real-rgb"]
+mainnet-production-send = ["real-rgb"]
+real-rgb = ["dep:amplify", "dep:getrandom", "dep:base64", "dep:bitcoin", "dep:commit_verify", "dep:rgb-runtime", "dep:rgb-std", "dep:bp-std", "dep:bip39", "dep:chrono", "dep:reqwest", "dep:rgb-persist-fs", "dep:serde", "dep:serde_json", "dep:sha2", "dep:strict_encoding", "dep:strict_types", "dep:toml", "rgb-runtime/fs", "rgb-runtime/serde", "rgb-std/uri", "bp-std/signers"]
+
+[dependencies]
+getrandom = { workspace = true, optional = true }
+amplify = { version = "=4.9.0", optional = true }
+vout-domain = { workspace = true }
+base64 = { workspace = true, optional = true }
+bitcoin = { workspace = true, optional = true }
+commit_verify = { workspace = true, optional = true }
+rgb-runtime = { workspace = true, optional = true }
+rgb-std = { workspace = true, optional = true }
+bp-std = { workspace = true, optional = true }
+bip39 = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+rgb-persist-fs = { version = "=0.12.0-rc.3", optional = true, default-features = false }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+strict_encoding = { workspace = true, optional = true }
+strict_types = { workspace = true, optional = true }
+toml = { version = "=0.8.23", optional = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+bip39 = { workspace = true }
+bitcoin = { workspace = true }
+tempfile = { version = "=3.27.0" }
+
+[lints]
+workspace = true
+
