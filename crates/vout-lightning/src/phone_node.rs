@@ -270,8 +270,12 @@ async fn chain_tip(esplora: &str) -> Result<BestBlock, String> {
                 .text().await.map_err(|e| e.to_string())
         }
     };
-    let height: u32 = text("/blocks/tip/height").await?.trim().parse().map_err(|_| "tip height".to_owned())?;
-    let hash = BlockHash::from_str(text("/blocks/tip/hash").await?.trim()).map_err(|_| "tip hash".to_owned())?;
+    let (height_raw, hash_raw) = tokio::try_join!(
+        text("/blocks/tip/height"),
+        text("/blocks/tip/hash"),
+    )?;
+    let height: u32 = height_raw.trim().parse().map_err(|_| "tip height".to_owned())?;
+    let hash = BlockHash::from_str(hash_raw.trim()).map_err(|_| "tip hash".to_owned())?;
     Ok(BestBlock::new(hash, height))
 }
 
@@ -335,12 +339,27 @@ impl<B: RawTransactionSink + 'static, W: CleanCoinSource + Send + Sync + 'static
             .map_err(|error| PhoneNodeError::Chain(error.to_string()))?;
         let esplora = settings.esplora.trim_end_matches('/').to_owned();
         let esplora_for_recovery = esplora.clone();
-        let (tip, estimates) = runtime.block_on(async { tokio::join!(chain_tip(&esplora), fee_estimates(&esplora)) });
-        let tip = tip.map_err(PhoneNodeError::Chain)?;
+        let restoring = settings.data_dir.join("manager").exists();
         let fees = Arc::new(SnapshotFeeEstimator::empty());
-        if let Some(estimates) = estimates {
-            fees.refresh(estimates);
-        }
+        let tip = if restoring {
+            // `restore_node` loads the persisted chain tip from `manager` and
+            // `keep_in_sync` catches up asynchronously; avoid blocking startup
+            // for up to 20-40s on remote Esplora I/O when restoring local state.
+            let esplora_bg = esplora.clone();
+            let fees_bg = fees.clone();
+            runtime.spawn(async move {
+                if let Some(estimates) = fee_estimates(&esplora_bg).await {
+                    fees_bg.refresh(estimates);
+                }
+            });
+            BestBlock::from_network(settings.network)
+        } else {
+            let (tip, estimates) = runtime.block_on(async { tokio::join!(chain_tip(&esplora), fee_estimates(&esplora)) });
+            if let Some(estimates) = estimates {
+                fees.refresh(estimates);
+            }
+            tip.map_err(PhoneNodeError::Chain)?
+        };
         let logger = Arc::new(StderrLogger::new());
         let script = settings.wallet_script.clone();
         let mut infrastructure = NodeInfrastructure {
@@ -475,9 +494,15 @@ impl<B: RawTransactionSink + 'static, W: CleanCoinSource + Send + Sync + 'static
         })
     }
 
-    pub fn stop(self) {
+    /// Signal background tasks and connected peers to stop without requiring
+    /// unique ownership (e.g. while a lock-free `connect`/`recover` holds an `Arc`).
+    pub fn signal_stop(&self) {
         let _ = self.stop.send(true);
         self.network.peers.disconnect_all_peers();
+    }
+
+    pub fn stop(self) {
+        self.signal_stop();
         let running = self.running;
         let _ = self.runtime.block_on(async move { tokio::time::timeout(STOP_TIMEOUT, running).await });
         self.runtime.shutdown_timeout(Duration::from_secs(1));

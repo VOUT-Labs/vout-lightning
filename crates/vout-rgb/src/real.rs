@@ -370,6 +370,16 @@ pub fn create_isolated_sdk_state(
     network: WalletNetwork,
     operation_id: &OperationId,
 ) -> Result<IsolatedSdkState, RgbAdapterError> {
+    let active_before = resolve_active_sdk_state(canonical_data_dir, network, false)?;
+    create_isolated_sdk_state_from_active(canonical_data_dir, network, operation_id, active_before)
+}
+
+fn create_isolated_sdk_state_from_active(
+    canonical_data_dir: &Path,
+    network: WalletNetwork,
+    operation_id: &OperationId,
+    active_before: ActiveSdkState,
+) -> Result<IsolatedSdkState, RgbAdapterError> {
     let operation_commitment = sha256_commitment(operation_id.as_str().as_bytes());
     let operation_name = hex_commitment(&operation_commitment);
     let staging_root = canonical_data_dir.join(SEND_STAGING_SUBDIR);
@@ -388,7 +398,6 @@ pub fn create_isolated_sdk_state(
         return Err(RgbAdapterError::StagingRequiresRepair);
     }
 
-    let active_before = resolve_active_sdk_state(canonical_data_dir, network, false)?;
     let before = active_before.state_commitment;
     fs::create_dir(&copying).map_err(|_| RgbAdapterError::StateFailure)?;
     restrict_directory(&copying).map_err(|_| RgbAdapterError::StateFailure)?;
@@ -548,13 +557,19 @@ fn rgb_sync_operation_id(
     network: WalletNetwork,
 ) -> Result<OperationId, RgbAdapterError> {
     let active = resolve_active_sdk_state(canonical_data_dir, network, false)?;
+    rgb_sync_operation_id_for_commitment(&active.state_commitment)
+}
+
+fn rgb_sync_operation_id_for_commitment(
+    state_commitment: &[u8; 32],
+) -> Result<OperationId, RgbAdapterError> {
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| RgbAdapterError::StateFailure)?
         .as_nanos();
     OperationId::new(format!(
         "rgb-sync:v1:{}:{timestamp}",
-        hex_commitment(&active.state_commitment)
+        hex_commitment(state_commitment)
     ))
     .map_err(|_| RgbAdapterError::StateFailure)
 }
@@ -564,14 +579,27 @@ pub fn activate_synchronized_generation(
     network: WalletNetwork,
     staging: &IsolatedSdkState,
 ) -> Result<(), RgbAdapterError> {
+    let _ = activate_synchronized_generation_inner(canonical_data_dir, network, staging, false)?;
+    Ok(())
+}
+
+fn activate_synchronized_generation_inner(
+    canonical_data_dir: &Path,
+    network: WalletNetwork,
+    staging: &IsolatedSdkState,
+    skip_if_unchanged: bool,
+) -> Result<bool, RgbAdapterError> {
     let active = resolve_active_sdk_state(canonical_data_dir, network, false)?;
     if staging.network != network
         || active.state_commitment != staging.canonical_snapshot_commitment
     {
         return Err(RgbAdapterError::CanonicalSnapshotMismatch);
     }
-    sync_tree(&staging.data_dir)?;
     let synchronized_state = sdk_state_commitment(&staging.data_dir)?;
+    if skip_if_unchanged && synchronized_state == staging.canonical_snapshot_commitment {
+        return Ok(false);
+    }
+    sync_tree(&staging.data_dir)?;
     let marker =
         active_generation_marker_text(network, &staging.operation_commitment, &synchronized_state);
     let marker_commitment = sha256_commitment(marker.as_bytes());
@@ -602,7 +630,7 @@ pub fn activate_synchronized_generation(
     {
         return Err(RgbAdapterError::CanonicalPromotionRequiresRecovery);
     }
-    Ok(())
+    Ok(true)
 }
 
 pub fn path_entry_exists(path: &Path) -> Result<bool, RgbAdapterError> {
@@ -1025,15 +1053,13 @@ pub fn copy_tree_exact(source: &Path, destination: &Path) -> Result<(), RgbAdapt
 }
 
 fn copy_file_exact(source: &Path, destination: &Path) -> Result<(), RgbAdapterError> {
-    let mut input = File::open(source).map_err(|_| RgbAdapterError::StateFailure)?;
-    let mut output = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(destination)
-        .map_err(|_| RgbAdapterError::StateFailure)?;
-    std::io::copy(&mut input, &mut output).map_err(|_| RgbAdapterError::StateFailure)?;
-    restrict_file(destination).map_err(|_| RgbAdapterError::StateFailure)?;
-    output.sync_all().map_err(|_| RgbAdapterError::StateFailure)
+    if path_entry_exists(destination)? {
+        return Err(RgbAdapterError::StateFailure);
+    }
+    // `fs::copy` uses kernel copy-on-write (`fcopyfile`/`clonefile`) on Apple
+    // APFS while preserving exact byte isolation; callers fsync the tree at commit.
+    fs::copy(source, destination).map_err(|_| RgbAdapterError::StateFailure)?;
+    restrict_file(destination).map_err(|_| RgbAdapterError::StateFailure)
 }
 
 fn write_evidence_file(path: &Path, fields: &[(&str, String)]) -> Result<(), RgbAdapterError> {
@@ -1557,14 +1583,23 @@ impl PinnedRgbAdapter {
             resolver = resolver.yielding();
         }
         let mut retried = false;
+        let has_contracts = self.runtime.contracts.contracts_count() > 0;
         let staging = loop {
-            let operation_id = rgb_sync_operation_id(&self.data_dir, self.network)?;
-            let staging = create_isolated_sdk_state(&self.data_dir, self.network, &operation_id)?;
+            let active_before = resolve_active_sdk_state(&self.data_dir, self.network, false)?;
+            let operation_id = rgb_sync_operation_id_for_commitment(&active_before.state_commitment)?;
+            let staging = create_isolated_sdk_state_from_active(
+                &self.data_dir,
+                self.network,
+                &operation_id,
+                active_before,
+            )?;
             eprintln!("VOUT_RGB_SYNC stage=cloned elapsed_ms={}", started.elapsed().as_millis());
-            resolver.prefetch_witness_transactions(
-                &generation_witness_statuses(&staging.data_dir, self.network).unwrap_or_default(),
-                SYNC_MIN_CONFIRMATIONS,
-            );
+            if has_contracts {
+                resolver.prefetch_witness_transactions(
+                    &generation_witness_statuses(&staging.data_dir, self.network).unwrap_or_default(),
+                    SYNC_MIN_CONFIRMATIONS,
+                );
+            }
             let mut synchronized = match build_runtime_from_generation_with_resolver(
                 &staging.data_dir, self.network, resolver,
             ) {
@@ -1610,15 +1645,20 @@ impl PinnedRgbAdapter {
         };
         let activated = {
             let _gate = activation_gate();
-            activate_synchronized_generation(&self.data_dir, self.network, &staging)
+            activate_synchronized_generation_inner(&self.data_dir, self.network, &staging, true)
         };
         if let Err(RgbAdapterError::CanonicalSnapshotMismatch) = activated {
             remove_uncommitted_sdk_state(&staging)?;
         }
-        activated?;
-        self.runtime = build_runtime(&self.data_dir, self.network)?;
-        remove_superseded_generation(&self.data_dir, self.network, &staging);
-        eprintln!("VOUT_RGB_SYNC stage=promoted elapsed_ms={}", started.elapsed().as_millis());
+        let promoted = activated?;
+        if promoted {
+            self.runtime = build_runtime(&self.data_dir, self.network)?;
+            remove_superseded_generation(&self.data_dir, self.network, &staging);
+            eprintln!("VOUT_RGB_SYNC stage=promoted elapsed_ms={}", started.elapsed().as_millis());
+        } else {
+            let _ = remove_uncommitted_sdk_state(&staging);
+            eprintln!("VOUT_RGB_SYNC stage=unchanged elapsed_ms={}", started.elapsed().as_millis());
+        }
         Ok(())
     }
 
